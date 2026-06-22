@@ -1,6 +1,6 @@
 <!--
   molitor MP01 Playlist Generator
-  Copyright (C) molitor produkte support
+  support molitor — Andreas K.
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -188,13 +188,29 @@
       font-family: monospace;
       font-size: 11px;
       line-height: 1.5;
-      white-space: pre-wrap;
       width: 100%;
       border: 1px solid rgba(0, 0, 0, 0.2);
+      box-sizing: border-box;
+      resize: none;
+      outline: none;
     }
-    .copy-btn { position:absolute; top:10px; right:10px; background:#fff; border:1px solid rgba(0,0,0,.15); color:#e62828; padding:5px 8px; border-radius:6px; cursor:pointer; font-size:15px; z-index:100; line-height:1; box-shadow:0 2px 6px rgba(0,0,0,.12); font-family:inherit; }
+    .preview-actions { position:absolute; top:10px; right:10px; display:flex; gap:6px; }
+    .copy-btn { background:#fff; border:1px solid rgba(0,0,0,.15); color:#e62828; padding:5px 8px; border-radius:6px; cursor:pointer; font-size:15px; line-height:1; box-shadow:0 2px 6px rgba(0,0,0,.12); font-family:inherit; }
     .copy-btn:hover { background:#f5f5f5; }
     .copy-btn.copied { opacity:.4; }
+    .save-btn { background:#fff; border:1px solid rgba(0,0,0,.15); color:#e62828; padding:5px 8px; border-radius:6px; cursor:pointer; font-size:15px; line-height:1; box-shadow:0 2px 6px rgba(0,0,0,.12); font-family:inherit; }
+    .save-btn:hover { background:#f5f5f5; }
+    .gp-hint { font-size:10px; opacity:.6; font-family:monospace; display:none; }
+    .switch-sub-row { display:flex; align-items:center; gap:5px; margin-top:5px; padding-top:5px; border-top:1px solid rgba(255,255,255,.2); }
+    .switch-sub-lbl { font-size:10px; font-weight:700; color:rgba(255,255,255,.6); text-transform:uppercase; letter-spacing:.05em; flex-shrink:0; }
+.switch-mode-sel { font-size:11px; padding:2px 4px; border:1px solid rgba(255,255,255,.3); border-radius:3px; background:rgba(255,255,255,.15); color:#fff; }
+    .switch-time-input { width:42px; padding:2px 4px; font-size:11px; border:1px solid rgba(255,255,255,.3); border-radius:3px; text-align:center; background:rgba(255,255,255,.15); color:#fff; }
+    .switch-time-input::-webkit-inner-spin-button, .switch-time-input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+    .switch-out-input:focus, .switch-mode-sel:focus, .switch-time-input:focus { outline:none; border-color:#fff; }
+    .switch-mode-sel option { background:#c00; color:#fff; }
+    .sw-help { position:relative; display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; border-radius:50%; background:rgba(255,255,255,.25); color:#fff; font-size:10px; font-weight:700; font-style:italic; cursor:default; flex-shrink:0; margin-left:2px; }
+    .sw-help::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); background:rgba(0,0,0,.88); color:#fff; font-size:10px; line-height:1.6; padding:6px 10px; border-radius:6px; white-space:pre; pointer-events:none; opacity:0; transition:opacity .15s; z-index:20; }
+    .sw-help:hover::after { opacity:1; }
     #playlistPreview::selection {
       background: #333;
       color: #fff;
@@ -263,14 +279,12 @@
         </div>
       </div>
       <div class="setting-row">
-        <span class="setting-label">GP-OUT</span>
+        <div style="flex:1;display:flex;flex-direction:column;gap:3px;">
+          <span class="setting-label">GP-OUT</span>
+          <div class="gp-hint" id="gpHint"></div>
+        </div>
         <div class="setting-ctrl">
           <label class="switch"><input type="checkbox" id="ledToggle"><span class="slider"></span></label>
-          <select id="ledMode" class="setting-select" style="display:none;">
-            <option value="on">on</option>
-            <option value="blink">blink</option>
-            <option value="fblink">fast blink</option>
-          </select>
         </div>
       </div>
       <div class="section-caption" id="mediaCaption">Video &amp; audio</div>
@@ -338,8 +352,11 @@
 
     <button id="previewBtn" class="main-btn" type="button">Preview Playlist</button>
     <div id="preview-wrap">
-      <button class="copy-btn" id="copyBtn" title="Copy to clipboard">⎘</button>
-      <pre id="playlistPreview"></pre>
+      <div class="preview-actions">
+        <button class="copy-btn" id="copyBtn" title="Copy to clipboard">⎘</button>
+        <button class="save-btn" id="savePlaylistBtn" title="Download PLAYLIST.txt">⬇</button>
+      </div>
+      <textarea id="playlistPreview" spellcheck="false" rows="14"></textarea>
     </div>
 
     <div id="report" class="report"></div>
@@ -383,6 +400,9 @@
     const volumeInput = document.getElementById('volumeInput');
 
     let filesData = [];
+    let switchData = [];
+    let switchDataMenu    = { output: '', mode: 'on', secOn: '', secOff: '' };
+    let switchDataButtons = { output: '', mode: 'on', secOn: '', secOff: '' };
     let menuMedia = null;
     let buttonsMedia = null;
     let blackImageFile = null;
@@ -423,6 +443,92 @@
 
     let dragSrcIdx = null;
 
+    function buildSwCmd(sw) {
+      if (!sw || !sw.output) return '';
+      const mode = sw.mode === 'blink' ? 'BLINK' : sw.mode === 'fblink' ? 'FBLINK' : 'ON';
+      const hasParam = sw.secOn !== '' || sw.secOff !== '';
+      const param = hasParam ? `[${sw.secOn || 0}:${sw.secOff || 0}]` : '';
+      const key = sw.output === 'all' ? 'Switch_all' : `Switch${sw.output}`;
+      return `${key}=${mode}${param}`;
+    }
+
+    function makeSwSubRow(sw) {
+      const subRow = document.createElement('div');
+      subRow.className = 'switch-sub-row';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'switch-sub-lbl';
+      lbl.textContent = 'LED';
+      subRow.appendChild(lbl);
+      const outSel = document.createElement('select');
+      outSel.className = 'switch-mode-sel';
+      [['','—'],...Array.from({length:9},(_,k)=>[String(k+1),String(k+1)]),['all','all']].forEach(([v,label]) => {
+        const opt = document.createElement('option');
+        opt.value = v; opt.textContent = label;
+        if (sw.output === v) opt.selected = true;
+        outSel.appendChild(opt);
+      });
+      outSel.addEventListener('mousedown', e => e.stopPropagation());
+      subRow.appendChild(outSel);
+      const modeSel = document.createElement('select');
+      modeSel.className = 'switch-mode-sel';
+      [['on','on'],['blink','blink'],['fblink','fast blink']].forEach(([v,label]) => {
+        const opt = document.createElement('option');
+        opt.value = v; opt.textContent = label;
+        if (sw.mode === v) opt.selected = true;
+        modeSel.appendChild(opt);
+      });
+      modeSel.addEventListener('mousedown', e => e.stopPropagation());
+      modeSel.addEventListener('change', () => { sw.mode = modeSel.value; });
+      subRow.appendChild(modeSel);
+
+      const makeSecInput = (label, val, onChange) => {
+        const wrap = document.createElement('span');
+        wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+        const lbl = document.createElement('span');
+        lbl.style.cssText = 'font-size:9px;color:rgba(255,255,255,.55);white-space:nowrap;';
+        lbl.textContent = label;
+        wrap.appendChild(lbl);
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.inputMode = 'numeric';
+        inp.className = 'switch-time-input';
+        inp.placeholder = '—';
+        inp.value = val;
+        inp.addEventListener('mousedown', e => e.stopPropagation());
+        inp.addEventListener('input', () => {
+          const clean = inp.value.replace(/[^0-9]/g, '');
+          if (inp.value !== clean) inp.value = clean;
+          onChange(clean);
+        });
+        wrap.appendChild(inp);
+        const s = document.createElement('span');
+        s.style.cssText = 'font-size:9px;color:rgba(255,255,255,.55);';
+        s.textContent = 's';
+        wrap.appendChild(s);
+        return { wrap, inp };
+      };
+
+      const { wrap: onWrap, inp: onInp } = makeSecInput('start after', sw.secOn,  v => { sw.secOn  = v; });
+      const { wrap: offWrap, inp: offInp } = makeSecInput('stop after',  sw.secOff, v => { sw.secOff = v; });
+      subRow.appendChild(onWrap);
+      subRow.appendChild(offWrap);
+      const helpIcon = document.createElement('span');
+      helpIcon.className = 'sw-help';
+      helpIcon.textContent = 'i';
+      helpIcon.dataset.tip = 'start after: seconds before LED turns on/blink starts\nstop after: seconds before LED turns off automatically';
+      subRow.appendChild(helpIcon);
+
+      const dependents = [modeSel, onInp, offInp];
+      const applyEnabled = (on) => {
+        dependents.forEach(c => { c.disabled = !on; c.style.opacity = on ? '1' : '0.35'; });
+      };
+      applyEnabled(sw.output !== '');
+      outSel.addEventListener('change', () => { sw.output = outSel.value; applyEnabled(sw.output !== ''); });
+
+      return subRow;
+    }
+
     function renderFileList() {
       fileList.innerHTML = '';
       let visualIdx = 0;
@@ -430,77 +536,41 @@
       const reedOn = reedToggle.checked;
       const buttonsOn = buttonsToggle.checked;
 
+      const makeSpecialItem = (cls, idxLabel, fileName, commentText, swData) => {
+        const d = document.createElement('div');
+        d.className = `file-item ${cls}`;
+        if (ledToggle.checked) { d.style.flexDirection = 'column'; d.style.alignItems = 'stretch'; }
+        const topRow = document.createElement('div');
+        topRow.style.cssText = 'display:flex;align-items:center;width:100%;';
+        const idx = document.createElement('span');
+        idx.className = 'file-index'; idx.textContent = idxLabel;
+        topRow.appendChild(idx);
+        const name = document.createElement('span');
+        name.textContent = fileName;
+        topRow.appendChild(name);
+        const cmt = document.createElement('span');
+        cmt.className = 'comment'; cmt.textContent = commentText;
+        topRow.appendChild(cmt);
+        d.appendChild(topRow);
+        if (ledToggle.checked) d.appendChild(makeSwSubRow(swData));
+        return d;
+      };
+
       if (reedOn && buttonsOn) {
-        // A = Reed
-        const aDiv = document.createElement('div');
-        aDiv.className = 'file-item menu';
-        const aIdx = document.createElement('span');
-        aIdx.className = 'file-index';
-        aIdx.textContent = 'A';
-        aDiv.appendChild(aIdx);
-        const aName = document.createElement('span');
         const reedFile = menuMedia || blackImageFile;
-        aName.textContent = reedFile ? reedFile.name : 'null.jpg';
-        aDiv.appendChild(aName);
-        const aComment = document.createElement('span');
-        aComment.className = 'comment';
-        aComment.textContent = 'media loop > reed in place';
-        aDiv.appendChild(aComment);
-        fileList.appendChild(aDiv);
-
-        // B = Buttons
-        const bDiv = document.createElement('div');
-        bDiv.className = 'file-item buttons';
-        const bIdx = document.createElement('span');
-        bIdx.className = 'file-index';
-        bIdx.textContent = 'B';
-        bDiv.appendChild(bIdx);
-        const bName = document.createElement('span');
-        const btnFile = buttonsMedia || blackImageFile;
-        bName.textContent = btnFile ? btnFile.name : 'null.jpg';
-        bDiv.appendChild(bName);
-        const bComment = document.createElement('span');
-        bComment.className = 'comment';
-        bComment.textContent = 'media loop > buttons active';
-        bDiv.appendChild(bComment);
-        fileList.appendChild(bDiv);
-
+        const btnFile  = buttonsMedia || blackImageFile;
+        fileList.appendChild(makeSpecialItem('menu',    'A', reedFile ? reedFile.name : 'null.jpg', 'media loop > reed in place',    switchDataMenu));
+        fileList.appendChild(makeSpecialItem('buttons', 'B', btnFile  ? btnFile.name  : 'null.jpg', 'media loop > buttons active', switchDataButtons));
         visualIdx = 1;
       } else {
         if (reedOn) {
           const menuFile = menuMedia || blackImageFile;
-          const div = document.createElement('div');
-          div.className = 'file-item menu';
-          const idxSpan = document.createElement('span');
-          idxSpan.className = 'file-index';
-          idxSpan.textContent = '0';
-          div.appendChild(idxSpan);
-          const nameSpan = document.createElement('span');
-          nameSpan.textContent = menuFile ? menuFile.name : 'null.jpg';
-          div.appendChild(nameSpan);
-          const comment = document.createElement('span');
-          comment.className = 'comment';
-          comment.textContent = 'media loop > reed in place';
-          div.appendChild(comment);
-          fileList.appendChild(div);
+          fileList.appendChild(makeSpecialItem('menu', '0', menuFile ? menuFile.name : 'null.jpg', 'media loop > reed in place', switchDataMenu));
           visualIdx = 1;
         }
         if (buttonsOn && !reedOn) {
           const btnFile = buttonsMedia || blackImageFile;
-          const div = document.createElement('div');
-          div.className = 'file-item buttons';
-          const idxSpan = document.createElement('span');
-          idxSpan.className = 'file-index';
-          idxSpan.textContent = '0';
-          div.appendChild(idxSpan);
-          const nameSpan = document.createElement('span');
-          nameSpan.textContent = btnFile ? btnFile.name : 'null.jpg';
-          div.appendChild(nameSpan);
-          const comment = document.createElement('span');
-          comment.className = 'comment';
-          comment.textContent = 'media loop > buttons active';
-          div.appendChild(comment);
-          fileList.appendChild(div);
+          fileList.appendChild(makeSpecialItem('buttons', '0', btnFile ? btnFile.name : 'null.jpg', 'media loop > buttons active', switchDataButtons));
           visualIdx = 1;
         }
       }
@@ -512,23 +582,38 @@
       filesData.forEach((file, i) => {
         const div = document.createElement('div');
         div.className = 'file-item';
+        div.draggable = true;
+        div.dataset.index = i;
+        if (ledToggle.checked) {
+          div.style.flexDirection = 'column';
+          div.style.alignItems = 'stretch';
+        }
+
+        const topRow = document.createElement('div');
+        topRow.style.cssText = 'display:flex;align-items:center;width:100%;';
         const idxSpan = document.createElement('span');
         idxSpan.className = 'file-index';
         idxSpan.textContent = String(i + visualIdx).padStart(3, '0');
-        div.appendChild(idxSpan);
+        topRow.appendChild(idxSpan);
         const nameSpan = document.createElement('span');
         nameSpan.textContent = file.name;
-        div.appendChild(nameSpan);
-        div.draggable = true;
-        div.dataset.index = i;
+        topRow.appendChild(nameSpan);
         const delBtn = document.createElement('button');
         delBtn.className = 'delete-btn';
         delBtn.title = 'Remove';
         delBtn.addEventListener('click', () => {
           filesData.splice(i, 1);
+          switchData.splice(i, 1);
           renderFileList();
         });
-        div.appendChild(delBtn);
+        topRow.appendChild(delBtn);
+        div.appendChild(topRow);
+
+        if (ledToggle.checked) {
+          if (!switchData[i]) switchData[i] = { output: '', mode: 'on', secOn: '', secOff: '' };
+          div.appendChild(makeSwSubRow(switchData[i]));
+        }
+
         div.addEventListener('dragstart', handleDragStart);
         div.addEventListener('dragover', handleDragOver);
         div.addEventListener('drop', handleDrop);
@@ -557,6 +642,8 @@
       if (dragSrcIdx === null || dragDstIdx === null || dragSrcIdx === dragDstIdx) return;
       const moved = filesData.splice(dragSrcIdx, 1)[0];
       filesData.splice(dragDstIdx, 0, moved);
+      const movedSw = switchData.splice(dragSrcIdx, 1)[0];
+      switchData.splice(dragDstIdx, 0, movedSw);
       renderFileList();
     }
     function handleDragEnd() {
@@ -570,6 +657,7 @@
       if (buttonsToggle.checked && filesData.length > MAX_FILES_WHEN_BUTTONS_ON) {
         const removedCount = filesData.length - MAX_FILES_WHEN_BUTTONS_ON;
         filesData = filesData.slice(0, MAX_FILES_WHEN_BUTTONS_ON);
+        switchData = switchData.slice(0, MAX_FILES_WHEN_BUTTONS_ON);
         showWarning(`Removed ${removedCount} files. Maximum ${MAX_FILES_WHEN_BUTTONS_ON} files allowed when Buttons is ON.`);
         return true;
       }
@@ -592,15 +680,21 @@
         }
       }
       for (const file of filesToAdd) {
-        if (validTypes.includes(file.type)) filesData.push(file);
+        if (validTypes.includes(file.type)) {
+          filesData.push(file);
+          switchData.push({ output: '', mode: 'on', secOn: '', secOff: '' });
+        }
       }
       renderFileList();
     }
 
 
+    const gpHint = document.getElementById('gpHint');
+    gpHint.textContent = 'Set LED output + mode per content ↓';
+
     ledToggle.addEventListener('change', function() {
-      document.getElementById('ledMode').style.display = this.checked ? 'inline-block' : 'none';
-      if (!this.checked) document.getElementById('ledMode').value = 'on';
+      gpHint.style.display = this.checked ? 'block' : 'none';
+      renderFileList();
     });
 
     function updateImageRows() {
@@ -717,7 +811,8 @@
       const reedOn = reedToggle.checked;
       const buttonsOn = buttonsToggle.checked;
       const ledOn = ledToggle.checked;
-      const ledModeVal = document.getElementById('ledMode').value;
+      const filesDataOffset = buttonsOn ? 1 : 0;
+      const getSw = (i) => ledOn ? buildSwCmd(switchData[i - filesDataOffset]) : '';
       const slideshowOn = filesData.some(f => isImageFile(f));
       const slidetime = document.getElementById('slidetime').value || 5;
       const transition = document.getElementById('transition').value;
@@ -747,7 +842,6 @@
         }
       };
 
-      const swCmd = ledModeVal === 'blink' ? 'BLINK' : ledModeVal === 'fblink' ? 'FBLINK' : 'ON';
       const pauseOn = pauseToggle.checked;
       const pauseSw = pauseSwitch.value || '4';
       const volumeVal = document.getElementById('volumeToggle').checked ? volumeInput.value : '';
@@ -757,7 +851,7 @@
         for (let i = 0; i < totalSections; i++) {
           lines.push(`[Content${i}]`);
           pushFile(playlistFiles[i]);
-          if (ledOn) lines.push(`switch_all=${swCmd}`);
+          const sw0 = getSw(i); if (sw0) lines.push(sw0);
           if (i < totalSections - 1) {
             lines.push(slideshowOn ? `Succ=${i+1}` : (isImageFile(playlistFiles[i]) ? 'Loop' : `Succ=${i+1}`));
           } else {
@@ -770,15 +864,15 @@
         lines.push(`stop-content=${totalSections-1}`);
         for (let i = 0; i < totalSections; i++) {
           lines.push(`[Content${i}]`);
-          pushFile(playlistFiles[i]);
           if (i === totalSections - 1) {
+            lines.push(`File=${playlistFiles[i].name}`);
             lines.push(`Jump${totalSections - 1}=0`);
-          }
-          if (ledOn && i < totalSections - 1) lines.push(`switch_all=${swCmd}`);
-          if (i < totalSections - 1) {
-            lines.push(isImageFile(playlistFiles[i]) ? 'Loop' : `Succ=${i+1}`);
-          } else {
+            const swMenu = ledOn ? buildSwCmd(switchDataMenu) : ''; if (swMenu) lines.push(swMenu);
             lines.push('Loop');
+          } else {
+            pushFile(playlistFiles[i]);
+            const swR = getSw(i); if (swR) lines.push(swR);
+            lines.push(isImageFile(playlistFiles[i]) ? 'Loop' : `Succ=${i+1}`);
           }
         }
 
@@ -787,37 +881,35 @@
         if (reedOn) lines.push(`stop-content=${totalSections-1}`);
         for (let i = 0; i < totalSections; i++) {
           lines.push(`[Content${i}]`);
-          pushFile(playlistFiles[i]);
+          const isStopContent = reedOn && i === totalSections - 1;
 
-          if (i === totalSections - 1 && reedOn && (!buttonsOn || (buttonsOn && bothReedAndButtons))) {
+          if (isStopContent) {
+            lines.push(`File=${playlistFiles[i].name}`);
             lines.push(`Jump${totalSections - 1}=0`);
-          }
+            const swMenu = ledOn ? buildSwCmd(switchDataMenu) : ''; if (swMenu) lines.push(swMenu);
+            lines.push('Loop');
+          } else {
+            pushFile(playlistFiles[i]);
 
-          if (buttonsOn) {
-            if (!bothReedAndButtons || (bothReedAndButtons && i !== totalSections - 1)) {
-              for (let j = 1; j <= userFileCount; j++) {
-                lines.push(`Jump${j}=${j}`);
+            if (buttonsOn) {
+              if (!bothReedAndButtons || (bothReedAndButtons && i !== totalSections - 1)) {
+                for (let j = 1; j <= userFileCount; j++) {
+                  lines.push(`Jump${j}=${j}`);
+                }
               }
             }
-          }
 
-          if (ledOn && i !== totalSections - 1 && i > 0) {
-            lines.push(`Switch${i}=${swCmd}`);
-          }
+            if (i === 0 && buttonsOn) {
+              const swB = ledOn ? buildSwCmd(switchDataButtons) : ''; if (swB) lines.push(swB);
+            } else {
+              const swC = getSw(i); if (swC) lines.push(swC);
+            }
 
-          // Tail lines:
-          if (i === 0 && buttonsOn) {
-            // Content0 when buttons active: always Loop
-            lines.push('Loop');
-          } else if (i === totalSections - 1 && reedOn) {
-            // Reed stop-content (last): always Loop
-            lines.push('Loop');
-          } else if (i === totalSections - 1 && !reedOn) {
-            // Last without Reed: original behavior
-            lines.push(isImageFile(playlistFiles[i]) ? 'Loop' : 'Succ=0');
-          } else {
-            // Middle contents: original behavior
-            lines.push(isImageFile(playlistFiles[i]) ? 'Loop' : 'Succ=0');
+            if (i === 0 && buttonsOn) {
+              lines.push('Loop');
+            } else {
+              lines.push(isImageFile(playlistFiles[i]) ? 'Loop' : 'Succ=0');
+            }
           }
         }
       }
@@ -826,17 +918,27 @@
 
     previewBtn.addEventListener('click', () => {
       const playlistContent = generatePlaylist();
-      playlistPreview.textContent = playlistContent;
+      playlistPreview.value = playlistContent;
       document.getElementById('preview-wrap').style.display = 'block';
     });
 
     document.getElementById('copyBtn').addEventListener('click', async () => {
       const btn = document.getElementById('copyBtn');
       try {
-        await navigator.clipboard.writeText(playlistPreview.textContent);
+        await navigator.clipboard.writeText(playlistPreview.value);
         btn.classList.add('copied');
         setTimeout(() => btn.classList.remove('copied'), 1500);
       } catch(e) {}
+    });
+
+    document.getElementById('savePlaylistBtn').addEventListener('click', () => {
+      const content = playlistPreview.value;
+      const blob = new Blob([content], { type: 'text/plain' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'PLAYLIST.txt';
+      a.click();
+      URL.revokeObjectURL(a.href);
     });
 
     const reportBox = document.getElementById('report');
@@ -855,7 +957,7 @@
         'Files: ' + filesData.length,
         'Reed: ' + (reedToggle.checked ? 'ON' : 'OFF'),
         'Buttons: ' + (buttonsToggle.checked ? 'ON' : 'OFF'),
-        ledToggle.checked ? 'GP-OUT: ' + document.getElementById('ledMode').value.toUpperCase() : null,
+        ledToggle.checked ? 'GP-OUT: ' + [...switchData, switchDataMenu, switchDataButtons].filter(s => s?.output).length + ' cmd(s)' : null,
         pauseToggle.checked ? `Pause: sw.${pauseSwitch.value || 4}` : null,
         document.getElementById('volumeToggle').checked ? 'Volume: ' + volumeInput.value : null,
       ];
@@ -923,7 +1025,10 @@
     refreshBtn.addEventListener('click', () => { window.location.reload(); });
 
     sortBtn.addEventListener('click', () => {
-      filesData.sort((a, b) => a.name.localeCompare(b.name));
+      const paired = filesData.map((f, i) => [f, switchData[i] || '']);
+      paired.sort((a, b) => a[0].name.localeCompare(b[0].name));
+      filesData = paired.map(p => p[0]);
+      switchData = paired.map(p => p[1]);
       renderFileList();
     });
 
